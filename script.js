@@ -1,213 +1,146 @@
-let secretWord = words[Math.floor(Math.random() * words.length)];
-let attempts = 0;
-const maxAttempts = 6;
-let currentGuess = "";
-let gameOver = false;
+/* Koristi funkcije iz auth.js: zahtjev(), prikaziPoruku(), trenutniKorisnik */
+let sveIgre = [];
 
-const gameBoard = document.getElementById("game-board");
-const keyboard = document.getElementById("keyboard");
-const message = document.getElementById("message");
-const newGameButton = document.getElementById("new-game");
+function el(tag, klasa, tekst) {
+    const e = document.createElement(tag);
+    if (klasa) e.className = klasa;
+    if (tekst !== undefined) e.textContent = tekst;
+    return e;
+}
 
-function createBoard() {
-    gameBoard.innerHTML = "";
+/* ---------- Dohvat i prikaz igara ---------- */
+async function ucitajIgre() {
+    try {
+        sveIgre = (await zahtjev('games')).games;
+        prikaziIgre();
+    } catch (err) {
+        document.getElementById('popis-igara').textContent = err.message;
+    }
+}
 
-    for (let i = 0; i < maxAttempts; i++) {
-        let row = document.createElement("div");
-        row.classList.add("wordle-row");
+function prikaziIgre() {
+    const trazeno = document.getElementById('trazi').value.toLowerCase();
+    const popis = document.getElementById('popis-igara');
+    popis.innerHTML = '';
 
-        for (let j = 0; j < 5; j++) {
-            let tile = document.createElement("div");
-            tile.classList.add("tile");
-            row.appendChild(tile);
+    const filtrirane = sveIgre.filter(g =>
+        g.title.toLowerCase().includes(trazeno) ||
+        g.category.toLowerCase().includes(trazeno));
+
+    if (filtrirane.length === 0) {
+        popis.appendChild(el('p', 'text-muted', 'Nema igara koje odgovaraju pretrazi.'));
+        return;
+    }
+
+    filtrirane.forEach(g => {
+        const stupac = el('div', 'col-12 col-md-6 col-lg-4');
+        const kartica = el('div', 'card h-100 shadow-sm');
+        const tijelo = el('div', 'card-body d-flex flex-column');
+
+        tijelo.appendChild(el('h5', 'card-title', g.title));
+        tijelo.appendChild(el('h6', 'card-subtitle mb-2 text-muted', `${g.category} • ${g.publisher}`));
+        tijelo.appendChild(el('p', 'card-text', g.description));
+        tijelo.appendChild(el('p', 'small text-muted mb-1',
+            'Izlazak: ' + new Date(g.releaseDate).toLocaleDateString('hr-HR')));
+        tijelo.appendChild(el('p', 'small text-muted mb-2',
+            'Ocjena korisnika: ' + Number(g.rating).toFixed(1) + ' / 5'));
+        tijelo.appendChild(el('p', 'fw-bold mt-auto', Number(g.price).toFixed(2) + ' €'));
+
+        /* Uredi/Obriši vidi samo developer koji je dodao igru */
+        if (trenutniKorisnik &&
+            trenutniKorisnik.role === 'developer' &&
+            g.developerId === trenutniKorisnik.id) {
+
+            const uredi = el('button', 'btn btn-sm btn-outline-primary me-2', 'Uredi');
+            uredi.onclick = () => popuniFormu(g);
+
+            const obrisi = el('button', 'btn btn-sm btn-outline-danger', 'Obriši');
+            obrisi.onclick = () => obrisiIgru(g.id);
+
+            const grupa = el('div');
+            grupa.append(uredi, obrisi);
+            tijelo.appendChild(grupa);
         }
 
-        gameBoard.appendChild(row);
+        kartica.appendChild(tijelo);
+        stupac.appendChild(kartica);
+        popis.appendChild(stupac);
+    });
+}
+
+/* ---------- Izdavači u padajućem izborniku ---------- */
+async function ucitajIzdavace() {
+    const select = document.getElementById('igra-izdavac');
+    const { publishers } = await zahtjev('publishers');
+    select.innerHTML = '';
+    publishers.forEach(p => select.add(new Option(p.name, p.id)));
+}
+
+/* ---------- Forma za dodavanje / uređivanje ---------- */
+function popuniFormu(g) {
+    document.getElementById('igra-id').value = g.id;
+    document.getElementById('igra-naziv').value = g.title;
+    document.getElementById('igra-kategorija').value = g.category;
+    document.getElementById('igra-datum').value = g.releaseDate;
+    document.getElementById('igra-cijena').value = g.price;
+    document.getElementById('igra-izdavac').value = g.publisherId;
+    document.getElementById('igra-opis').value = g.description;
+    document.getElementById('forma-naslov').textContent = 'Uredi igru';
+    document.getElementById('developer-panel').scrollIntoView({ behavior: 'smooth' });
+}
+
+function resetirajFormu() {
+    document.getElementById('igra-forma').reset();
+    document.getElementById('igra-id').value = '';
+    document.getElementById('forma-naslov').textContent = 'Dodaj novu igru';
+}
+
+async function obrisiIgru(id) {
+    if (!confirm('Sigurno želite obrisati ovu igru?')) return;
+    try {
+        await zahtjev(`games/${encodeURIComponent(id)}`, 'DELETE');
+        await ucitajIgre();
+    } catch (err) {
+        alert(err.message);
     }
 }
 
-function createKeyboard() {
-    keyboard.innerHTML = "";
+document.getElementById('trazi').addEventListener('input', prikaziIgre);
+document.getElementById('igra-odustani').addEventListener('click', resetirajFormu);
 
-    const rows = [
-        ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-        ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-        ["ENTER", "Z", "X", "C", "V", "B", "N", "M", "⌫"]
-    ];
+document.getElementById('igra-forma').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const poruka = document.getElementById('igra-poruka');
+    const id = document.getElementById('igra-id').value;
 
-    for (let row of rows) {
-        let keyboardRow = document.createElement("div");
-        keyboardRow.classList.add("keyboard-row");
+    const tijelo = {
+        title: document.getElementById('igra-naziv').value,
+        category: document.getElementById('igra-kategorija').value,
+        releaseDate: document.getElementById('igra-datum').value,
+        price: document.getElementById('igra-cijena').value,
+        publisherId: document.getElementById('igra-izdavac').value,
+        description: document.getElementById('igra-opis').value
+    };
 
-        for (let letter of row) {
-            let button = document.createElement("button");
-            button.textContent = letter;
-            button.classList.add("key");
-
-            if (letter === "ENTER") {
-                button.classList.add("wide-key");
-                button.addEventListener("click", checkGuess);
-            } else if (letter === "⌫") {
-                button.classList.add("wide-key");
-                button.addEventListener("click", deleteLetter);
-            } else {
-                button.addEventListener("click", function() {
-                    addLetter(letter);
-                });
-            }
-
-            keyboardRow.appendChild(button);
+    try {
+        if (id) {
+            await zahtjev(`games/${encodeURIComponent(id)}`, 'PUT', tijelo);
+        } else {
+            await zahtjev('games', 'POST', tijelo);
         }
-
-        keyboard.appendChild(keyboardRow);
-    }
-}
-
-function addLetter(letter) {
-    if (gameOver || currentGuess.length >= 5) {
-        return;
-    }
-
-    currentGuess += letter;
-    updateBoard();
-}
-
-function deleteLetter() {
-    if (gameOver) {
-        return;
-    }
-
-    currentGuess = currentGuess.slice(0, -1);
-    updateBoard();
-}
-
-function updateBoard() {
-    let row = gameBoard.children[attempts];
-
-    for (let i = 0; i < 5; i++) {
-        let tile = row.children[i];
-        tile.textContent = currentGuess[i] || "";
-    }
-}
-
-function checkGuess() {
-    if (gameOver) {
-        return;
-    }
-
-    if (currentGuess.length !== 5) {
-        message.textContent = "Unesi riječ od 5 slova!";
-        return;
-    }
-
-    if (!words.includes(currentGuess)) {
-        message.textContent = "Riječ nije na popisu!";
-        return;
-    }
-
-    let row = gameBoard.children[attempts];
-    let remainingLetters = secretWord.split("");
-    let colors = ["gray", "gray", "gray", "gray", "gray"];
-
-    for (let i = 0; i < 5; i++) {
-        if (currentGuess[i] === secretWord[i]) {
-            colors[i] = "green";
-            remainingLetters[i] = null;
-        }
-    }
-
-    for (let i = 0; i < 5; i++) {
-        if (colors[i] === "gray") {
-            let position = remainingLetters.indexOf(currentGuess[i]);
-
-            if (position !== -1) {
-                colors[i] = "yellow";
-                remainingLetters[position] = null;
-            }
-        }
-    }
-
-    for (let i = 0; i < 5; i++) {
-        row.children[i].classList.add(colors[i]);
-    }
-
-    attempts++;
-
-    if (currentGuess === secretWord) {
-        message.textContent = "Bravo! Pogodio si riječ!";
-        gameOver = true;
-        return;
-    }
-
-    if (attempts === maxAttempts) {
-        message.textContent = "Izgubio si! Riječ je bila: " + secretWord;
-        gameOver = true;
-        return;
-    }
-
-    currentGuess = "";
-
-    message.textContent = "Preostalo pokušaja: " +
-                          (maxAttempts - attempts);
-}
-
-document.addEventListener("keydown", function(event) {
-    if (gameOver) {
-        return;
-    }
-
-    if (event.key === "Enter") {
-        checkGuess();
-    } else if (event.key === "Backspace") {
-        deleteLetter();
-    } else if (/^[a-zA-Z]$/.test(event.key)) {
-        addLetter(event.key.toUpperCase());
+        prikaziPoruku(poruka, 'Spremljeno.', true);
+        resetirajFormu();
+        await ucitajIgre();
+    } catch (err) {
+        prikaziPoruku(poruka, err.message);
     }
 });
 
-function newGame() {
-    secretWord = words[Math.floor(Math.random() * words.length)];
-
-    attempts = 0;
-    currentGuess = "";
-    gameOver = false;
-
-    message.textContent = "Pogodi riječ od 5 slova!";
-
-    createBoard();
-    createKeyboard();
-}
-
-newGame();
-
-newGameButton.addEventListener("click", newGame);
-
-const prijavljeniKorisnik = JSON.parse(
-    sessionStorage.getItem("prijavljeniKorisnik")
-);
-
-const navPrijava = document.getElementById("nav-prijava");
-const navRegistracija = document.getElementById("nav-registracija");
-const navKorisnik = document.getElementById("nav-korisnik");
-const navOdjava = document.getElementById("nav-odjava");
-const korisnikIme = document.getElementById("korisnik-ime");
-
-if (prijavljeniKorisnik) {
-    navPrijava.classList.add("d-none");
-    navRegistracija.classList.add("d-none");
-
-    navKorisnik.classList.remove("d-none");
-    navOdjava.classList.remove("d-none");
-
-    korisnikIme.textContent = prijavljeniKorisnik.korisnickoIme;
-}
-
-const gumbOdjava = document.getElementById("gumb-odjava");
-
-gumbOdjava.addEventListener("click", function(event) {
-    event.preventDefault();
-
-    sessionStorage.removeItem("prijavljeniKorisnik");
-
-    window.location.href = "odjava.html";
+/* ---------- Pokretanje kad je poznato tko je prijavljen ---------- */
+document.addEventListener('korisnik-spreman', async () => {
+    const panel = document.getElementById('developer-panel');
+    const jeDeveloper = trenutniKorisnik && trenutniKorisnik.role === 'developer';
+    panel.classList.toggle('d-none', !jeDeveloper);
+    if (jeDeveloper) await ucitajIzdavace();
+    ucitajIgre();
 });
